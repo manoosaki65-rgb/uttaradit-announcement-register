@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from './api';
 import { compareAnnouncements } from '../ordering.js';
 
@@ -91,6 +92,7 @@ function App() {
   const [listError, setListError] = useState('');
   const [editing, setEditing] = useState<Row | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [issuing, setIssuing] = useState(false);
   const [form, setForm] = useState<FormData>(emptyForm);
   const [formError, setFormError] = useState('');
   const [inventoryQuery, setInventoryQuery] = useState('');
@@ -153,13 +155,15 @@ function App() {
 
   async function startAdd() {
     setEditing(null);
+    setIssuing(false);
     setInventoryQuery(''); setInventoryMessage('');
     setForm(emptyForm());
     setFormError('');
     setMessage('');
     setFormOpen(true);
   }
-  async function startEdit(r: Row) {
+  async function startEdit(r: Row, quickIssue = false) {
+    setIssuing(quickIssue);
     setEditing(r);
     setInventoryQuery(''); setInventoryMessage('');
     setForm(formFromRow(r));
@@ -188,7 +192,11 @@ function App() {
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setFormError('');
-    const no = form.announcement_no.trim();
+    const no = form.announcement_no.trim().replace(/[๐-๙]/g, c => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(c)));
+    if (issuing && !/^\d{1,12}$/.test(no)) {
+      setFormError('กรุณากรอกเลขประกาศเป็นตัวเลข');
+      return;
+    }
     if (!form.subject.trim()) {
       setFormError('กรุณากรอกเรื่องหรือชื่อรายการก่อนบันทึก');
       return;
@@ -264,7 +272,7 @@ function App() {
             <tbody>
               {filtered.map(r => (
                 <tr key={r.id} className={isWaiting(r) ? 'pendingRow' : ''}>
-                  <td>{r.announcement_no ? <><strong>{r.announcement_no}</strong>{isPlaceholder(r) && <span className='pendingBadge'>ออกเลขแล้ว</span>}</> : <span className='pendingBadge'>รอออกเลข</span>}</td>
+                  <td>{r.announcement_no ? <><strong>{r.announcement_no}</strong>{isPlaceholder(r) && <span className='pendingBadge'>ออกเลขแล้ว</span>}</> : editMode ? <button type='button' className='primaryButton' style={{ minHeight: 44, whiteSpace: 'nowrap' }} onClick={() => { flushSync(() => { void startEdit(r, true); }); document.getElementById('announcementNumber')?.focus(); }}>ออกเลข</button> : <span className='pendingBadge'>รอออกเลข</span>}</td>
                   
                   <td>{thaiDate(r.announcement_date)}</td>
                   <td className='subject'>{r.subject}</td>
@@ -291,13 +299,14 @@ function App() {
         <div className='modalBackdrop' role='presentation' onMouseDown={event => { if (event.target === event.currentTarget && !saving) setFormOpen(false); }}>
           <section className='formModal' role='dialog' aria-modal='true' aria-labelledby='formTitle'>
             <div className='modalHeading'>
-              <div><h2 id='formTitle'>{editing ? 'แก้ไขข้อมูลทั้งหมด' + (editing.announcement_no ? ' · เลข ' + editing.announcement_no : ' · รอออกเลข') : 'เพิ่มรายการประกาศจังหวัด'}</h2><p>{editing ? 'แก้ไขได้ทุกช่องของรายการนี้ รวมถึงเลขประกาศ วันที่ เรื่อง วงเงิน ปีงบ Inventory หน่วยงาน สถานะ และหมายเหตุ โดยบันทึกทับรายการเดิม' : 'พิมพ์เรื่องไว้ก่อนแล้วบันทึกได้เลย เว้นเลขประกาศและวันที่ไว้กรอกภายหลังได้'}</p></div>
+              <div><h2 id='formTitle'>{issuing ? 'ออกเลขประกาศ' : editing ? 'แก้ไขข้อมูลทั้งหมด' + (editing.announcement_no ? ' · เลข ' + editing.announcement_no : ' · รอออกเลข') : 'เพิ่มรายการประกาศจังหวัด'}</h2><p>{issuing ? editing?.subject : editing ? 'แก้ไขได้ทุกช่องของรายการนี้ รวมถึงเลขประกาศ วันที่ เรื่อง วงเงิน ปีงบ Inventory หน่วยงาน สถานะ และหมายเหตุ โดยบันทึกทับรายการเดิม' : 'พิมพ์เรื่องไว้ก่อนแล้วบันทึกได้เลย เว้นเลขประกาศและวันที่ไว้กรอกภายหลังได้'}</p></div>
               <button type='button' className='closeButton' disabled={saving} aria-label='ปิด' onClick={() => setFormOpen(false)}>×</button>
             </div>
             <form onSubmit={e => { void save(e); }}>
               <div className='formGrid'>
-                <label>เลขประกาศ (แก้ไขได้)<input value={form.announcement_no} onChange={e => field('announcement_no', e.target.value)} placeholder='ยังไม่มีเลข ให้เว้นว่างไว้' inputMode='numeric' maxLength={12} /></label>
+                <label>{issuing ? 'เลขประกาศ' : 'เลขประกาศ (แก้ไขได้)'}<input id='announcementNumber' required={issuing} value={form.announcement_no} onChange={e => field('announcement_no', e.target.value)} placeholder='ยังไม่มีเลข ให้เว้นว่างไว้' inputMode='numeric' maxLength={12} /></label>
                 <label>วันที่ประกาศ (แก้ไขได้)<input required={Boolean(form.announcement_no)} type='date' value={form.announcement_date} onChange={e => field('announcement_date', e.target.value)} /></label>
+                {issuing ? <p className='wide formHint'>ปีงบประมาณของรายการ: {form.budget_year || 'ยังไม่ระบุ'} · กรอกเฉพาะตัวเลข ไม่ต้องใส่ปีต่อท้าย</p> : <>
                 <label className='wide'>เรื่อง *<textarea required rows={3} value={form.subject} onChange={e => field('subject', e.target.value)} placeholder='ชื่อรายการ / เรื่องประกาศ' maxLength={1000} /></label>
                 <label>วงเงิน (บาท)<input type='number' min='0' step='0.01' value={form.amount} onChange={e => field('amount', e.target.value)} placeholder='0.00' /></label>
                 <label>ปีงบประมาณ (พ.ศ.)<input type='number' min='2400' max='2700' value={form.budget_year} onChange={e => field('budget_year', e.target.value)} placeholder='2570' /></label>
@@ -309,9 +318,10 @@ function App() {
                   <datalist id='statusOptions'><option value='อยู่ระหว่างดำเนินการ'/><option value='ส่งหลักผู้ขายแล้ว'/><option value='ประกาศแล้ว'/><option value='ยกเลิก'/></datalist>
                 </label>
                 <label className='wide'>หมายเหตุ<textarea rows={2} value={form.note} onChange={e => field('note', e.target.value)} placeholder='เช่น ส่งหลักผู้ขาย 1 ชุด' maxLength={1000} /></label>
+                </>}
               </div>
               {formError && <p role='alert' className='formError'>{formError}</p>}
-              <p className='formHint'>{editing ? 'กดบันทึกเพื่ออัปเดตรายการนี้โดยตรง ไม่สร้างแถวใหม่ หากเปลี่ยนเลข ระบบจะตรวจสอบเลขซ้ำก่อนบันทึก' : 'ยังไม่มีเลขให้บันทึกรายการรอออกเลขไว้ก่อน แล้วกดแก้ไขทั้งรายการเมื่อได้รับเลขจริง ข้อมูลจะแสดงให้ผู้เปิดลิงก์ทุกคนเห็น'}</p>
+              <p className='formHint'>{issuing ? 'ตรวจเลขและวันที่ประกาศ แล้วกดบันทึก ระบบจะอัปเดตรายการเดิม' : editing ? 'กดบันทึกเพื่ออัปเดตรายการนี้โดยตรง ไม่สร้างแถวใหม่ หากเปลี่ยนเลข ระบบจะตรวจสอบเลขซ้ำก่อนบันทึก' : 'ยังไม่มีเลขให้บันทึกรายการรอออกเลขไว้ก่อน แล้วกดปุ่มออกเลขเมื่อได้รับเลขจริง ข้อมูลจะแสดงให้ผู้เปิดลิงก์ทุกคนเห็น'}</p>
               <div className='formFooter'>
                 <button type='button' className='cancelButton' disabled={saving} onClick={() => setFormOpen(false)}>ยกเลิก</button>
                 <button type='submit' className='primaryButton' disabled={saving}>{saving ? 'กำลังบันทึก...' : form.announcement_no ? 'บันทึกข้อมูล' : 'บันทึกรายการรอออกเลข'}</button>
